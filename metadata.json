@@ -1,0 +1,6 @@
+{
+  "name": "CORTEX Intelligence Core",
+  "description": "Platform SaaS modular untuk document intelligence, verifikasi manusia, pemetaan transaksi, knowledge graph, dan asisten AI berbasis sumber.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

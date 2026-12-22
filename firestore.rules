@@ -1,0 +1,567 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function isPlatformAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'beresjempol.7@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function tenantPath(tenantId) {
+      return /databases/$(database)/documents/tenants/$(tenantId);
+    }
+
+    function memberPath(tenantId, uid) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/members/$(uid);
+    }
+
+    function isTenantMember(tenantId) {
+      return isVerified() && (
+        exists(memberPath(tenantId, request.auth.uid)) ||
+        get(tenantPath(tenantId)).data.ownerId == request.auth.uid
+      );
+    }
+
+    function tenantRole(tenantId) {
+      return exists(memberPath(tenantId, request.auth.uid))
+        ? get(memberPath(tenantId, request.auth.uid)).data.role
+        : (get(tenantPath(tenantId)).data.ownerId == request.auth.uid ? 'admin' : 'none');
+    }
+
+    function isTenantAdmin(tenantId) {
+      return isVerified() && (tenantRole(tenantId) == 'admin' || isPlatformAdmin());
+    }
+
+    function isTenantWriter(tenantId) {
+      return isVerified() && (
+        tenantRole(tenantId) == 'admin' ||
+        tenantRole(tenantId) == 'accountant' ||
+        isPlatformAdmin()
+      );
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, key) {
+      return !(key in data) || (data[key] is number);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'defaultTenantId', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && isOptionalString(data, 'photoURL', 500)
+        && isOptionalString(data, 'defaultTenantId', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTenant(data) {
+      return data.keys().hasAll(['name', 'code', 'segment', 'city', 'ownerId', 'planName', 'seeded', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'code', 'segment', 'city', 'ownerId', 'planName', 'seeded', 'createdAt', 'updatedAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.code is string && data.code.size() >= 2 && data.code.size() <= 12 && data.code.matches('^[A-Z0-9\\-]+$')
+        && data.segment is string && data.segment.size() <= 120
+        && data.city is string && data.city.size() <= 80
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.planName is string && data.planName.size() <= 60
+        && data.seeded is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, tenantId, memberUid) {
+      return data.keys().hasAll(['uid', 'tenantId', 'role', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'tenantId', 'role', 'displayName', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == memberUid && isValidId(data.uid)
+        && data.tenantId is string && data.tenantId == tenantId && isValidId(data.tenantId)
+        && data.role in ['admin', 'accountant', 'viewer']
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidModule(data, moduleCode) {
+      return data.keys().hasAll(['moduleCode', 'enabled', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['moduleCode', 'enabled', 'updatedBy', 'updatedAt'])
+        && data.moduleCode is string && data.moduleCode == moduleCode
+        && data.moduleCode in ['M01', 'M02', 'M05', 'M10']
+        && data.enabled is bool
+        && data.updatedBy is string && data.updatedBy.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFolder(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'name', 'parentId', 'path', 'ownerId', 'storagePrefix', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['tenantId', 'name', 'parentId', 'path', 'description', 'ownerId', 'storagePrefix', 'createdAt', 'updatedAt'])
+        && data.tenantId is string && data.tenantId == tenantId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.parentId is string && data.parentId.size() <= 128
+        && data.path is string && data.path.size() >= 1 && data.path.size() <= 500
+        && isOptionalString(data, 'description', 300)
+        && data.ownerId is string && isValidId(data.ownerId)
+        && data.storagePrefix is string && data.storagePrefix.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDocument(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'folderId', 'title', 'category', 'status', 'mimeType', 'originalFileName', 'sizeBytes', 'uploadedBy', 'uploadedByName', 'isSyntheticSeed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['tenantId', 'folderId', 'relativePath', 'title', 'documentNumber', 'category', 'categoryConfidence', 'status', 'sourceLabel', 'mimeType', 'originalFileName', 'storageKey', 'sizeBytes', 'pageCount', 'uploadedBy', 'uploadedByName', 'ocrText', 'lastError', 'isSyntheticSeed', 'createdAt', 'updatedAt'])
+        && data.tenantId is string && data.tenantId == tenantId
+        && data.folderId is string && data.folderId.size() <= 128
+        && isOptionalString(data, 'relativePath', 500)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && isOptionalString(data, 'documentNumber', 100)
+        && data.category in ['invoice', 'receipt', 'purchase_order', 'payment_proof', 'supporting_doc']
+        && isOptionalNumber(data, 'categoryConfidence')
+        && data.status in ['uploaded', 'queued', 'processing', 'extracted', 'needs_review', 'verified', 'failed', 'archived']
+        && isOptionalString(data, 'sourceLabel', 100)
+        && data.mimeType is string && data.mimeType.size() <= 100
+        && data.originalFileName is string && data.originalFileName.size() >= 1 && data.originalFileName.size() <= 180
+        && isOptionalString(data, 'storageKey', 300)
+        && data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 10485760
+        && isOptionalNumber(data, 'pageCount')
+        && data.uploadedBy is string && data.uploadedBy.size() <= 128
+        && data.uploadedByName is string && data.uploadedByName.size() <= 120
+        && isOptionalString(data, 'ocrText', 15000)
+        && isOptionalString(data, 'lastError', 500)
+        && data.isSyntheticSeed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExtractedField(data, tenantId, documentId) {
+      return data.keys().hasAll(['tenantId', 'documentId', 'fieldName', 'label', 'rawValue', 'normalizedValue', 'dataType', 'confidence', 'pageNumber', 'modelName', 'modelVersion', 'verificationStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['tenantId', 'documentId', 'fieldName', 'label', 'rawValue', 'normalizedValue', 'dataType', 'confidence', 'pageNumber', 'modelName', 'modelVersion', 'verificationStatus', 'verifiedBy', 'createdAt', 'updatedAt'])
+        && data.tenantId is string && data.tenantId == tenantId
+        && data.documentId is string && data.documentId == documentId
+        && data.fieldName is string && data.fieldName.size() >= 1 && data.fieldName.size() <= 80
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+        && data.rawValue is string && data.rawValue.size() <= 500
+        && data.normalizedValue is string && data.normalizedValue.size() <= 500
+        && data.dataType in ['string', 'number', 'date', 'currency']
+        && data.confidence is number && data.confidence >= 0 && data.confidence <= 1
+        && data.pageNumber is number && data.pageNumber >= 1 && data.pageNumber <= 500
+        && data.modelName is string && data.modelName.size() <= 80
+        && data.modelVersion is string && data.modelVersion.size() <= 60
+        && data.verificationStatus in ['unverified', 'needs_review', 'corrected', 'verified']
+        && isOptionalString(data, 'verifiedBy', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data, tenantId, documentId) {
+      return data.keys().hasAll(['tenantId', 'documentId', 'fieldId', 'fieldLabel', 'previousValue', 'newValue', 'action', 'reason', 'reviewerId', 'reviewerName', 'reviewerRole', 'createdAt'])
+        && data.keys().hasOnly(['tenantId', 'documentId', 'fieldId', 'fieldLabel', 'previousValue', 'newValue', 'action', 'reason', 'reviewerId', 'reviewerName', 'reviewerRole', 'createdAt'])
+        && data.tenantId is string && data.tenantId == tenantId
+        && data.documentId is string && data.documentId == documentId
+        && data.fieldId is string && data.fieldId.size() <= 128
+        && data.fieldLabel is string && data.fieldLabel.size() <= 120
+        && data.previousValue is string && data.previousValue.size() <= 500
+        && data.newValue is string && data.newValue.size() <= 500
+        && data.action in ['corrected', 'verified', 'flagged']
+        && data.reason is string && data.reason.size() <= 400
+        && data.reviewerId is string && data.reviewerId == request.auth.uid
+        && data.reviewerName is string && data.reviewerName.size() <= 120
+        && data.reviewerRole in ['admin', 'accountant', 'viewer']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCounterparty(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'name', 'kind', 'npwpMasked', 'city', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['tenantId', 'name', 'kind', 'npwpMasked', 'city', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.tenantId is string && data.tenantId == tenantId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 150
+        && data.kind in ['vendor', 'customer', 'related_party']
+        && data.npwpMasked is string && data.npwpMasked.size() <= 40
+        && data.city is string && data.city.size() <= 80
+        && isOptionalString(data, 'notes', 300)
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'referenceCode', 'counterpartyName', 'direction', 'category', 'transactionDate', 'currency', 'amount', 'status', 'linkedDocIds', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['tenantId', 'referenceCode', 'counterpartyName', 'direction', 'category', 'description', 'transactionDate', 'currency', 'amount', 'status', 'linkedDocIds', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+        && data.tenantId is string && data.tenantId == tenantId
+        && data.referenceCode is string && data.referenceCode.size() >= 1 && data.referenceCode.size() <= 60
+        && data.counterpartyName is string && data.counterpartyName.size() >= 1 && data.counterpartyName.size() <= 150
+        && data.direction in ['payable', 'receivable']
+        && data.category is string && data.category.size() <= 80
+        && isOptionalString(data, 'description', 400)
+        && data.transactionDate is string && data.transactionDate.size() <= 20
+        && data.currency is string && data.currency.size() <= 6
+        && data.amount is number && data.amount > 0
+        && data.status in ['draft', 'in_review', 'matched', 'verified']
+        && data.linkedDocIds is list && data.linkedDocIds.size() <= 20
+        && (data.linkedDocIds.size() == 0 || data.linkedDocIds[0] is string)
+        && data.createdBy is string && isValidId(data.createdBy)
+        && data.createdByName is string && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGraphEntity(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'entityType', 'refId', 'label', 'subtitle', 'createdAt'])
+        && data.keys().hasOnly(['tenantId', 'entityType', 'refId', 'label', 'subtitle', 'createdAt'])
+        && data.tenantId is string && data.tenantId == tenantId
+        && data.entityType in ['Tenant', 'Company', 'Counterparty', 'Document', 'Transaction']
+        && data.refId is string && data.refId.size() <= 128
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 140
+        && data.subtitle is string && data.subtitle.size() <= 140
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGraphRelationship(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'sourceEntityId', 'targetEntityId', 'relationType', 'provenanceSource', 'provenanceRecordId', 'confidence', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['tenantId', 'sourceEntityId', 'targetEntityId', 'relationType', 'provenanceSource', 'provenanceRecordId', 'confidence', 'status', 'reviewerName', 'createdAt', 'updatedAt'])
+        && data.tenantId is string && data.tenantId == tenantId
+        && data.sourceEntityId is string && data.sourceEntityId.size() <= 128
+        && data.targetEntityId is string && data.targetEntityId.size() <= 128
+        && data.relationType in ['OWNS', 'ISSUED_BY', 'ISSUED_TO', 'SUPPORTS', 'MATCHED_TO', 'INVOLVES', 'RECORDED_AS', 'RELATED_TO']
+        && data.provenanceSource is string && data.provenanceSource.size() <= 240
+        && data.provenanceRecordId is string && data.provenanceRecordId.size() <= 128
+        && data.confidence is number && data.confidence >= 0 && data.confidence <= 1
+        && data.status in ['proposed', 'confirmed', 'rejected']
+        && isOptionalString(data, 'reviewerName', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAIInsight(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'userId', 'userName', 'question', 'summary', 'methodNote', 'limitations', 'status', 'modelName', 'createdAt'])
+        && data.keys().hasOnly(['tenantId', 'userId', 'userName', 'question', 'summary', 'methodNote', 'limitations', 'status', 'modelName', 'citations', 'createdAt'])
+        && data.tenantId is string && data.tenantId == tenantId
+        && data.userId is string && data.userId == request.auth.uid
+        && data.userName is string && data.userName.size() <= 120
+        && data.question is string && data.question.size() >= 1 && data.question.size() <= 1000
+        && data.summary is string && data.summary.size() <= 6000
+        && data.methodNote is string && data.methodNote.size() <= 500
+        && data.limitations is string && data.limitations.size() <= 500
+        && data.status in ['informational', 'needs_review', 'verified']
+        && data.modelName is string && data.modelName.size() <= 80
+        && (!('citations' in data) || (data.citations is list && data.citations.size() <= 20))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'actorId', 'actorName', 'actorRole', 'action', 'resourceType', 'resourceId', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['tenantId', 'actorId', 'actorName', 'actorRole', 'action', 'resourceType', 'resourceId', 'summary', 'createdAt'])
+        && data.tenantId is string && data.tenantId == tenantId
+        && data.actorId is string && data.actorId == request.auth.uid
+        && data.actorName is string && data.actorName.size() <= 120
+        && data.actorRole in ['admin', 'accountant', 'viewer']
+        && data.action is string && data.action.size() <= 80
+        && data.resourceType is string && data.resourceType.size() <= 60
+        && data.resourceId is string && data.resourceId.size() <= 128
+        && data.summary is string && data.summary.size() <= 400
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // Platform admins (read-only check for clients)
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isOwner(uid);
+      allow list, write: if false;
+    }
+
+    // Isolated private user profiles (PII)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isPlatformAdmin());
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'defaultTenantId', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Tenants (Master Gate root)
+    match /tenants/{tenantId} {
+      allow get: if isValidId(tenantId) && (isTenantMember(tenantId) || isPlatformAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isPlatformAdmin());
+      allow create: if isValidId(tenantId)
+        && isVerified()
+        && isValidTenant(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(tenantId)
+        && isTenantAdmin(tenantId)
+        && isValidTenant(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'segment', 'city', 'seeded', 'updatedAt']);
+      allow delete: if false;
+
+      // Members & RBAC
+      match /members/{memberUid} {
+        allow get: if isValidId(tenantId) && isValidId(memberUid) && (isTenantMember(tenantId) || isPlatformAdmin());
+        allow list: if isValidId(tenantId) && (isTenantMember(tenantId) || isPlatformAdmin());
+        allow create: if isValidId(tenantId) && isValidId(memberUid)
+          && isVerified()
+          && isValidMember(incoming(), tenantId, memberUid)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            // Tenant owner bootstrapping their own admin membership atomically
+            (memberUid == request.auth.uid && incoming().role == 'admin' && getAfter(tenantPath(tenantId)).data.ownerId == request.auth.uid)
+            || isTenantAdmin(tenantId)
+          );
+        allow update: if isValidId(tenantId) && isValidId(memberUid)
+          && isTenantAdmin(tenantId)
+          && isValidMember(incoming(), tenantId, memberUid)
+          && incoming().uid == existing().uid
+          && incoming().tenantId == existing().tenantId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'updatedAt']);
+        allow delete: if isValidId(tenantId) && isValidId(memberUid) && isTenantAdmin(tenantId) && memberUid != get(tenantPath(tenantId)).data.ownerId;
+      }
+
+      // Module Entitlements
+      match /modules/{moduleCode} {
+        allow get: if isValidId(tenantId) && isValidId(moduleCode) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+        allow create: if isValidId(tenantId) && isValidId(moduleCode)
+          && (isTenantAdmin(tenantId) || (isVerified() && getAfter(tenantPath(tenantId)).data.ownerId == request.auth.uid))
+          && isValidModule(incoming(), moduleCode)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(tenantId) && isValidId(moduleCode)
+          && isTenantAdmin(tenantId)
+          && isValidModule(incoming(), moduleCode)
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedBy', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      // Cloud Folders
+      match /folders/{folderId} {
+        allow get: if isValidId(tenantId) && isValidId(folderId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+        allow create: if isValidId(tenantId) && isValidId(folderId)
+          && isTenantWriter(tenantId)
+          && isValidFolder(incoming(), tenantId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(tenantId) && isValidId(folderId)
+          && isTenantWriter(tenantId)
+          && isValidFolder(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'path', 'updatedAt']);
+        allow delete: if isValidId(tenantId) && isValidId(folderId) && isTenantAdmin(tenantId);
+      }
+
+      // Documents (metadata only; binaries stored in Cloud Server Vault)
+      match /documents/{documentId} {
+        allow get: if isValidId(tenantId) && isValidId(documentId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+        allow create: if isValidId(tenantId) && isValidId(documentId)
+          && isTenantWriter(tenantId)
+          && isValidDocument(incoming(), tenantId)
+          && incoming().uploadedBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(tenantId) && isValidId(documentId)
+          && isTenantWriter(tenantId)
+          && isValidDocument(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().uploadedBy == existing().uploadedBy
+          && incoming().isSyntheticSeed == existing().isSyntheticSeed
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isTenantAdmin(tenantId) && incoming().diff(existing()).affectedKeys().hasOnly(['folderId', 'title', 'documentNumber', 'category', 'categoryConfidence', 'status', 'ocrText', 'lastError', 'updatedAt'])) ||
+            (existing().status != 'archived' && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'documentNumber', 'category', 'categoryConfidence', 'status', 'ocrText', 'lastError', 'updatedAt']))
+          );
+        allow delete: if isValidId(tenantId) && isValidId(documentId) && isTenantAdmin(tenantId);
+
+        // Extracted fields (rawValue is immutable!)
+        match /extractedFields/{fieldId} {
+          allow get: if isValidId(tenantId) && isValidId(documentId) && isValidId(fieldId) && isTenantMember(tenantId);
+          allow list: if isValidId(tenantId) && isValidId(documentId) && isTenantMember(tenantId);
+          allow create: if isValidId(tenantId) && isValidId(documentId) && isValidId(fieldId)
+            && isTenantWriter(tenantId)
+            && isValidExtractedField(incoming(), tenantId, documentId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time;
+          allow update: if isValidId(tenantId) && isValidId(documentId) && isValidId(fieldId)
+            && isTenantWriter(tenantId)
+            && isValidExtractedField(incoming(), tenantId, documentId)
+            && incoming().tenantId == existing().tenantId
+            && incoming().documentId == existing().documentId
+            && incoming().rawValue == existing().rawValue
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['normalizedValue', 'verificationStatus', 'verifiedBy', 'updatedAt']);
+          allow delete: if isValidId(tenantId) && isValidId(documentId) && isValidId(fieldId) && isTenantAdmin(tenantId);
+        }
+
+        // Human correction reviews (append-only immutable trail)
+        match /reviews/{reviewId} {
+          allow get: if isValidId(tenantId) && isValidId(documentId) && isValidId(reviewId) && isTenantMember(tenantId);
+          allow list: if isValidId(tenantId) && isValidId(documentId) && isTenantMember(tenantId);
+          allow create: if isValidId(tenantId) && isValidId(documentId) && isValidId(reviewId)
+            && isTenantWriter(tenantId)
+            && isValidReview(incoming(), tenantId, documentId)
+            && incoming().createdAt == request.time;
+          allow update, delete: if false;
+        }
+      }
+
+      // Counterparties
+      match /counterparties/{counterpartyId} {
+        allow get: if isValidId(tenantId) && isValidId(counterpartyId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+        allow create: if isValidId(tenantId) && isValidId(counterpartyId)
+          && isTenantWriter(tenantId)
+          && isValidCounterparty(incoming(), tenantId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(tenantId) && isValidId(counterpartyId)
+          && isTenantWriter(tenantId)
+          && isValidCounterparty(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'kind', 'npwpMasked', 'city', 'notes', 'updatedAt']);
+        allow delete: if isValidId(tenantId) && isValidId(counterpartyId) && isTenantAdmin(tenantId);
+      }
+
+      // Transactions
+      match /transactions/{transactionId} {
+        allow get: if isValidId(tenantId) && isValidId(transactionId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+        allow create: if isValidId(tenantId) && isValidId(transactionId)
+          && isTenantWriter(tenantId)
+          && isValidTransaction(incoming(), tenantId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(tenantId) && isValidId(transactionId)
+          && isTenantWriter(tenantId)
+          && isValidTransaction(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['referenceCode', 'counterpartyName', 'direction', 'category', 'description', 'transactionDate', 'amount', 'status', 'linkedDocIds', 'updatedAt']);
+        allow delete: if isValidId(tenantId) && isValidId(transactionId) && isTenantAdmin(tenantId);
+      }
+
+      // Knowledge Graph Nodes
+      match /graphEntities/{entityId} {
+        allow get: if isValidId(tenantId) && isValidId(entityId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+        allow create: if isValidId(tenantId) && isValidId(entityId)
+          && isTenantWriter(tenantId)
+          && isValidGraphEntity(incoming(), tenantId)
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(tenantId) && isValidId(entityId)
+          && isTenantWriter(tenantId)
+          && isValidGraphEntity(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'subtitle']);
+        allow delete: if isValidId(tenantId) && isValidId(entityId) && isTenantAdmin(tenantId);
+      }
+
+      // Knowledge Graph Edges
+      match /graphRelationships/{relId} {
+        allow get: if isValidId(tenantId) && isValidId(relId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+        allow create: if isValidId(tenantId) && isValidId(relId)
+          && isTenantWriter(tenantId)
+          && isValidGraphRelationship(incoming(), tenantId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(tenantId) && isValidId(relId)
+          && isTenantWriter(tenantId)
+          && isValidGraphRelationship(incoming(), tenantId)
+          && incoming().tenantId == existing().tenantId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewerName', 'updatedAt']);
+        allow delete: if isValidId(tenantId) && isValidId(relId) && isTenantAdmin(tenantId);
+      }
+
+      // AI Insights (strictly tied to tenant member & caller userId)
+      match /aiInsights/{insightId} {
+        allow get: if isValidId(tenantId) && isValidId(insightId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+        allow create: if isValidId(tenantId) && isValidId(insightId)
+          && isTenantMember(tenantId)
+          && isValidAIInsight(incoming(), tenantId)
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Immutable Audit Logs
+      match /auditLogs/{logId} {
+        allow get: if isValidId(tenantId) && isValidId(logId) && isTenantMember(tenantId);
+        allow list: if isValidId(tenantId) && isTenantMember(tenantId);
+        allow create: if isValidId(tenantId) && isValidId(logId)
+          && isTenantMember(tenantId)
+          && isValidAuditLog(incoming(), tenantId)
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+  }
+}

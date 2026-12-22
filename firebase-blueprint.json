@@ -1,0 +1,317 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pengguna Google Account terisolasi (PII hanya dapat dibaca/diubah oleh pemilik akun).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "defaultTenantId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Organisasi pelanggan (batas isolasi data utama).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 12, "pattern": "^[A-Z0-9\\-]+$" },
+        "segment": { "type": "string", "maxLength": 120 },
+        "city": { "type": "string", "maxLength": 80 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planName": { "type": "string", "maxLength": 60 },
+        "seeded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "code", "segment", "city", "ownerId", "planName", "seeded", "createdAt", "updatedAt"]
+    },
+    "TenantMember": {
+      "title": "TenantMember",
+      "description": "Keanggotaan dan role RBAC pengguna dalam tenant (tanpa menyimpan PII email).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["admin", "accountant", "viewer"] },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "tenantId", "role", "displayName", "createdAt", "updatedAt"]
+    },
+    "TenantModule": {
+      "title": "TenantModule",
+      "description": "Status aktivasi modul (entitlement) per tenant.",
+      "type": "object",
+      "properties": {
+        "moduleCode": { "type": "string", "enum": ["M01", "M02", "M05", "M10"] },
+        "enabled": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["moduleCode", "enabled", "updatedBy", "updatedAt"]
+    },
+    "Folder": {
+      "title": "Folder",
+      "description": "Struktur folder dokumen yang diunggah dan disimpan pada cloud server.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "path": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "description": { "type": "string", "maxLength": 300 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storagePrefix": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "name", "parentId", "path", "ownerId", "storagePrefix", "createdAt", "updatedAt"]
+    },
+    "DocumentRecord": {
+      "title": "DocumentRecord",
+      "description": "Metadata dokumen (file biner disimpan di Cloud Server File Vault, bukan base64 di Firestore).",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "folderId": { "type": "string", "maxLength": 128 },
+        "relativePath": { "type": "string", "maxLength": 500 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "documentNumber": { "type": "string", "maxLength": 100 },
+        "category": { "type": "string", "enum": ["invoice", "receipt", "purchase_order", "payment_proof", "supporting_doc"] },
+        "categoryConfidence": { "type": "number" },
+        "status": { "type": "string", "enum": ["uploaded", "queued", "processing", "extracted", "needs_review", "verified", "failed", "archived"] },
+        "sourceLabel": { "type": "string", "maxLength": 100 },
+        "mimeType": { "type": "string", "maxLength": 100 },
+        "originalFileName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "storageKey": { "type": "string", "maxLength": 300 },
+        "sizeBytes": { "type": "number" },
+        "pageCount": { "type": "number" },
+        "uploadedBy": { "type": "string", "maxLength": 128 },
+        "uploadedByName": { "type": "string", "maxLength": 120 },
+        "ocrText": { "type": "string", "maxLength": 15000 },
+        "lastError": { "type": "string", "maxLength": 500 },
+        "isSyntheticSeed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "folderId", "title", "category", "status", "mimeType", "originalFileName", "sizeBytes", "uploadedBy", "uploadedByName", "isSyntheticSeed", "createdAt", "updatedAt"]
+    },
+    "ExtractedField": {
+      "title": "ExtractedField",
+      "description": "Field hasil ekstraksi AI dengan nilai asli (rawValue) immutable.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "documentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fieldName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "rawValue": { "type": "string", "maxLength": 500 },
+        "normalizedValue": { "type": "string", "maxLength": 500 },
+        "dataType": { "type": "string", "enum": ["string", "number", "date", "currency"] },
+        "confidence": { "type": "number" },
+        "pageNumber": { "type": "number" },
+        "modelName": { "type": "string", "maxLength": 80 },
+        "modelVersion": { "type": "string", "maxLength": 60 },
+        "verificationStatus": { "type": "string", "enum": ["unverified", "needs_review", "corrected", "verified"] },
+        "verifiedBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "documentId", "fieldName", "label", "rawValue", "normalizedValue", "dataType", "confidence", "pageNumber", "modelName", "modelVersion", "verificationStatus", "createdAt", "updatedAt"]
+    },
+    "DocumentReview": {
+      "title": "DocumentReview",
+      "description": "Histori koreksi dan persetujuan manusia yang bersifat immutable.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "documentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fieldId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fieldLabel": { "type": "string", "maxLength": 120 },
+        "previousValue": { "type": "string", "maxLength": 500 },
+        "newValue": { "type": "string", "maxLength": 500 },
+        "action": { "type": "string", "enum": ["corrected", "verified", "flagged"] },
+        "reason": { "type": "string", "maxLength": 400 },
+        "reviewerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reviewerName": { "type": "string", "maxLength": 120 },
+        "reviewerRole": { "type": "string", "enum": ["admin", "accountant", "viewer"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "documentId", "fieldId", "fieldLabel", "previousValue", "newValue", "action", "reason", "reviewerId", "reviewerName", "reviewerRole", "createdAt"]
+    },
+    "Counterparty": {
+      "title": "Counterparty",
+      "description": "Vendor, pelanggan, dan pihak terkait dalam tenant.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "kind": { "type": "string", "enum": ["vendor", "customer", "related_party"] },
+        "npwpMasked": { "type": "string", "maxLength": 40 },
+        "city": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "name", "kind", "npwpMasked", "city", "createdBy", "createdAt", "updatedAt"]
+    },
+    "TransactionRecord": {
+      "title": "TransactionRecord",
+      "description": "Transaksi bisnis dasar dengan tautan dokumen pendukung.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referenceCode": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "counterpartyName": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "direction": { "type": "string", "enum": ["payable", "receivable"] },
+        "category": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 400 },
+        "transactionDate": { "type": "string", "maxLength": 20 },
+        "currency": { "type": "string", "maxLength": 6 },
+        "amount": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "in_review", "matched", "verified"] },
+        "linkedDocIds": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "referenceCode", "counterpartyName", "direction", "category", "transactionDate", "currency", "amount", "status", "linkedDocIds", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "GraphEntity": {
+      "title": "GraphEntity",
+      "description": "Proyeksi node entitas bisnis pada CORTEX Graph.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entityType": { "type": "string", "enum": ["Tenant", "Company", "Counterparty", "Document", "Transaction"] },
+        "refId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "subtitle": { "type": "string", "maxLength": 140 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "entityType", "refId", "label", "subtitle", "createdAt"]
+    },
+    "GraphRelationship": {
+      "title": "GraphRelationship",
+      "description": "Proyeksi relasi antar entitas dengan status konfirmasi dan provenance.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sourceEntityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetEntityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "relationType": { "type": "string", "enum": ["OWNS", "ISSUED_BY", "ISSUED_TO", "SUPPORTS", "MATCHED_TO", "INVOLVES", "RECORDED_AS", "RELATED_TO"] },
+        "provenanceSource": { "type": "string", "maxLength": 240 },
+        "provenanceRecordId": { "type": "string", "maxLength": 128 },
+        "confidence": { "type": "number" },
+        "status": { "type": "string", "enum": ["proposed", "confirmed", "rejected"] },
+        "reviewerName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "sourceEntityId", "targetEntityId", "relationType", "provenanceSource", "provenanceRecordId", "confidence", "status", "createdAt", "updatedAt"]
+    },
+    "AIInsight": {
+      "title": "AIInsight",
+      "description": "Jawaban AI Assistant sesuai AI Response Contract dengan referensi sumber.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "question": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "summary": { "type": "string", "maxLength": 6000 },
+        "methodNote": { "type": "string", "maxLength": 500 },
+        "limitations": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["informational", "needs_review", "verified"] },
+        "modelName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "userId", "userName", "question", "summary", "methodNote", "limitations", "status", "modelName", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Catatan aktivitas sistem yang tidak dapat diubah atau dihapus.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["admin", "accountant", "viewer"] },
+        "action": { "type": "string", "maxLength": 80 },
+        "resourceType": { "type": "string", "maxLength": 60 },
+        "resourceId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "actorId", "actorName", "actorRole", "action", "resourceType", "resourceId", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Profil privat pemilik akun Google (PII terisolasi)."
+    },
+    "/tenants/{tenantId}": {
+      "schema": { "$ref": "Tenant" },
+      "description": "Workspace organisasi terisolasi."
+    },
+    "/tenants/{tenantId}/members/{memberUid}": {
+      "schema": { "$ref": "TenantMember" },
+      "description": "Keanggotaan dan role RBAC tenant."
+    },
+    "/tenants/{tenantId}/modules/{moduleCode}": {
+      "schema": { "$ref": "TenantModule" },
+      "description": "Status entitlement modul MVP per tenant."
+    },
+    "/tenants/{tenantId}/folders/{folderId}": {
+      "schema": { "$ref": "Folder" },
+      "description": "Hirarki folder dokumen yang diunggah ke cloud server."
+    },
+    "/tenants/{tenantId}/documents/{documentId}": {
+      "schema": { "$ref": "DocumentRecord" },
+      "description": "Metadata dokumen dan referensi lokasi Cloud Server File Vault."
+    },
+    "/tenants/{tenantId}/documents/{documentId}/extractedFields/{fieldId}": {
+      "schema": { "$ref": "ExtractedField" },
+      "description": "Field hasil ekstraksi AI dengan nilai asli terpisah."
+    },
+    "/tenants/{tenantId}/documents/{documentId}/reviews/{reviewId}": {
+      "schema": { "$ref": "DocumentReview" },
+      "description": "Histori koreksi dan persetujuan manusia (append-only)."
+    },
+    "/tenants/{tenantId}/counterparties/{counterpartyId}": {
+      "schema": { "$ref": "Counterparty" },
+      "description": "Direktori vendor, pelanggan, dan pihak terkait."
+    },
+    "/tenants/{tenantId}/transactions/{transactionId}": {
+      "schema": { "$ref": "TransactionRecord" },
+      "description": "Record transaksi bisnis dan tautan dokumen."
+    },
+    "/tenants/{tenantId}/graphEntities/{entityId}": {
+      "schema": { "$ref": "GraphEntity" },
+      "description": "Node entitas pada CORTEX Graph."
+    },
+    "/tenants/{tenantId}/graphRelationships/{relId}": {
+      "schema": { "$ref": "GraphRelationship" },
+      "description": "Edge relasi bisnis dengan provenance dan status konfirmasi."
+    },
+    "/tenants/{tenantId}/aiInsights/{insightId}": {
+      "schema": { "$ref": "AIInsight" },
+      "description": "Riwayat jawaban AI Assistant sesuai AI Response Contract."
+    },
+    "/tenants/{tenantId}/auditLogs/{logId}": {
+      "schema": { "$ref": "AuditLog" },
+      "description": "Audit trail aktivitas tenant (append-only)."
+    }
+  }
+}
